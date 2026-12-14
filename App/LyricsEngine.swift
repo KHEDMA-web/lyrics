@@ -170,6 +170,7 @@ final class LyricsEngine: ObservableObject {
     }
 
     private func resync() {
+        guard demoStart == nil else { return }
         monitor.refresh()
         lastResync = Date()
         isPlaying = monitor.isPlaying
