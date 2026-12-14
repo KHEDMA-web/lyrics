@@ -2,12 +2,14 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
+#if !DESIGN_PREVIEW
 @main
 struct ParolesWidgetBundle: WidgetBundle {
     var body: some Widget {
         LyricsLiveActivity()
     }
 }
+#endif
 
 // MARK: - Live Activity
 

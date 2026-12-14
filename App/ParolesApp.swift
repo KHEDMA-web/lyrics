@@ -8,6 +8,11 @@ struct ParolesApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(engine)
+                .task {
+                    if ProcessInfo.processInfo.arguments.contains("-demo") {
+                        await engine.startDemo()
+                    }
+                }
         }
     }
 }

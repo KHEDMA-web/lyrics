@@ -1,0 +1,72 @@
+name: Captures du design
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Générer le projet
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compiler pour le simulateur
+        run: |
+          set -o pipefail
+          for t in Paroles DesignPreview; do
+            xcodebuild -project Paroles.xcodeproj -target "$t" -configuration Debug \
+              -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" \
+              CODE_SIGNING_ALLOWED=NO build | tee "build-$t.log" | grep -E "error:|BUILD" || true
+            test -d "build/Debug-iphonesimulator/$t.app" || { grep -n "error:" "build-$t.log" | head -40; exit 1; }
+          done
+
+      - name: Démarrer un iPhone simulé
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devs = [d for r in json.load(sys.stdin)["devices"].values() for d in r]
+          names = [d for d in devs if "iPhone" in d["name"]]
+          pick = next((d for p in ("iPhone 17 Pro", "iPhone 16 Pro", "Pro") for d in names if p in d["name"]), names[0])
+          print(pick["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl status_bar "$UDID" override --time "21:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+
+      - name: Captures
+        run: |
+          mkdir -p shots
+          xcrun simctl install "$UDID" build/Debug-iphonesimulator/Paroles.app
+          xcrun simctl install "$UDID" build/Debug-iphonesimulator/DesignPreview.app
+          xcrun simctl launch "$UDID" com.anis.paroles -demo
+          sleep 12
+          xcrun simctl io "$UDID" screenshot shots/1-app.png
+          sleep 4
+          xcrun simctl io "$UDID" screenshot shots/2-app-suite.png
+          xcrun simctl launch "$UDID" com.apple.Preferences
+          sleep 4
+          xcrun simctl io "$UDID" screenshot shots/3-dynamic-island.png
+          xcrun simctl launch "$UDID" com.anis.paroles.preview
+          sleep 6
+          xcrun simctl io "$UDID" screenshot shots/4-carplay-et-ecran-verrouille.png
+          ls -la shots
+
+      - name: Publier les captures (branche screenshots)
+        run: |
+          cd shots
+          git init -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add . && git commit -qm "Captures $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots

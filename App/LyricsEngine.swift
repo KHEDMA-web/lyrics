@@ -50,6 +50,8 @@ final class LyricsEngine: ObservableObject {
     private var lyricsTask: Task<Void, Never>?
     private var lastResync = Date.distantPast
     private var lastPushKey = ""
+    /// Mode démo (captures d'écran) : position simulée, pas d'Apple Music.
+    private var demoStart: Date?
 
     init() {
         phoneOffset = UserDefaults.standard.double(forKey: "phoneOffset")
@@ -119,11 +121,49 @@ final class LyricsEngine: ObservableObject {
         }
     }
 
+    /// Mode démo, lancé avec l'argument `-demo` : paroles inventées, aucune connexion à Apple Music.
+    func startDemo() async {
+        guard !isRunning else { return }
+        track = Track(title: "Lumières de la corniche", artist: "Artiste démo", album: "Démo", duration: 214, storeID: "demo")
+        let demo: [(TimeInterval, String)] = [
+            (2.0, "La ville s'allume au bord de l'eau"),
+            (6.0, "Les phares dessinent des lignes d'or"),
+            (10.0, "On roule sans savoir où l'on va"),
+            (14.0, "Le vent de la mer entre par la vitre"),
+            (18.0, "Et la radio chante plus fort que nous"),
+            (22.0, ""),
+            (25.0, "Lumières de la corniche"),
+            (29.0, "Restez allumées jusqu'au matin"),
+            (33.0, "Lumières de la corniche"),
+            (37.0, "Guidez-nous sur le chemin"),
+            (41.0, "Encore un virage, encore une chanson"),
+            (45.0, "La nuit est longue et c'est tant mieux"),
+        ]
+        lines = demo.enumerated().map { LyricLine(id: $0.offset, time: $0.element.0, text: $0.element.1) }
+        lyricsStatus = .synced
+        isPlaying = true
+        isRunning = true
+        demoStart = Date().addingTimeInterval(-17.0)
+        tick()
+        try? await live.start(with: makeState())
+        lastPushKey = ""
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.tick()
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
     // MARK: Boucle
 
     private func tick() {
-        if Date().timeIntervalSince(lastResync) >= 1 { resync() }
-        position = monitor.position
+        if let demoStart {
+            position = Date().timeIntervalSince(demoStart)
+        } else {
+            if Date().timeIntervalSince(lastResync) >= 1 { resync() }
+            position = monitor.position
+        }
         let index = lineIndex(at: position - activeOffset)
         if index != currentIndex { currentIndex = index }
         pushIfNeeded()
@@ -234,7 +274,7 @@ final class LyricsEngine: ObservableObject {
             title: track?.title ?? "",
             artist: track?.artist ?? "",
             isPlaying: isPlaying,
-            position: monitor.position,
+            position: position,
             duration: track?.duration ?? 0,
             updatedAt: Date()
         )

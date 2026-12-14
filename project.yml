@@ -50,3 +50,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.anis.paroles.widget
         SKIP_INSTALL: YES
+  DesignPreview:
+    type: application
+    platform: iOS
+    sources:
+      - path: Widget/LyricsLiveActivity.swift
+      - Shared
+      - Preview
+    info:
+      path: Preview/Info.plist
+      properties:
+        CFBundleDisplayName: Aperçu
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.anis.paroles.preview
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DESIGN_PREVIEW"
