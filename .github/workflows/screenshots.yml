@@ -21,7 +21,7 @@ jobs:
 
       - name: Générer le projet
         run: |
-          brew install xcodegen
+          curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/xcodegen.zip -d /tmp/xg && sudo cp -R /tmp/xg/xcodegen/* /usr/local/ && xcodegen --version
           xcodegen generate
 
       - name: Compiler pour le simulateur
