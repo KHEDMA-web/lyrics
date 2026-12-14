@@ -8,9 +8,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
   screenshots:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +29,7 @@ jobs:
           set -o pipefail
           for t in Paroles DesignPreview; do
             xcodebuild -project Paroles.xcodeproj -target "$t" -configuration Debug \
-              -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" \
+              -sdk iphonesimulator -arch x86_64 SYMROOT="$PWD/build" \
               CODE_SIGNING_ALLOWED=NO build | tee "build-$t.log" | grep -E "error:|BUILD" || true
             test -d "build/Debug-iphonesimulator/$t.app" || { grep -n "error:" "build-$t.log" | head -40; exit 1; }
           done
