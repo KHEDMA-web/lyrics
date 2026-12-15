@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import UIKit
 
 /// Le morceau en cours dans l'app Musique (Apple Music).
 struct Track: Equatable, Hashable {
@@ -24,6 +25,8 @@ final class NowPlayingMonitor {
 
     private(set) var track: Track?
     private(set) var isPlaying = false
+    /// Pochette fournie par Apple Music (souvent absente pour les morceaux en streaming).
+    private(set) var artwork: UIImage?
     /// Vrai si la dernière mesure a révélé un saut (avance rapide, retour en arrière).
     private(set) var didJump = false
 
@@ -115,6 +118,9 @@ final class NowPlayingMonitor {
         isPlaying = playing
 
         if let item {
+            if item.playbackStoreID != track?.storeID || (item.title ?? "") != track?.title {
+                artwork = item.artwork?.image(at: CGSize(width: 600, height: 600))
+            }
             track = Track(
                 title: item.title ?? "",
                 artist: item.artist ?? "",
@@ -124,6 +130,7 @@ final class NowPlayingMonitor {
             )
         } else {
             track = nil
+            artwork = nil
         }
     }
 }

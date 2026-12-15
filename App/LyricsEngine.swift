@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Le cerveau de l'app : suit Apple Music, charge les paroles, calcule la ligne en cours
 /// 10 fois par seconde et pousse chaque changement de ligne vers la Live Activity (CarPlay).
@@ -30,6 +31,16 @@ final class LyricsEngine: ObservableObject {
     /// Message d'erreur ou d'info à afficher (nil si tout va bien).
     @Published private(set) var message: String?
 
+    /// Pochette du morceau en cours (grande image pour l'app).
+    @Published private(set) var artwork: UIImage?
+    /// Couleurs tirées de la pochette.
+    @Published private(set) var palette: ArtworkPalette = .default
+
+    /// Fond choisi (pochette, noir, blanc), utilisé dans l'app et sur CarPlay.
+    @Published var theme: LyricsTheme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); lastPushKey = "" } }
+    /// Style de la pochette (image, vinyle, aucune).
+    @Published var coverStyle: CoverStyle { didSet { UserDefaults.standard.set(coverStyle.rawValue, forKey: "coverStyle"); lastPushKey = "" } }
+
     /// Décalage des paroles en secondes. Positif = les paroles arrivent plus tard.
     @Published var phoneOffset: Double { didSet { UserDefaults.standard.set(phoneOffset, forKey: "phoneOffset") } }
     @Published var carOffset: Double { didSet { UserDefaults.standard.set(carOffset, forKey: "carOffset") } }
@@ -50,12 +61,17 @@ final class LyricsEngine: ObservableObject {
     private var lyricsTask: Task<Void, Never>?
     private var lastResync = Date.distantPast
     private var lastPushKey = ""
+    private var artworkTask: Task<Void, Never>?
+    /// Miniature JPEG envoyée à la Live Activity.
+    private var thumbnail: Data?
     /// Mode démo (captures d'écran) : position simulée, pas d'Apple Music.
     private var demoStart: Date?
 
     init() {
         phoneOffset = UserDefaults.standard.double(forKey: "phoneOffset")
         carOffset = UserDefaults.standard.double(forKey: "carOffset")
+        theme = LyricsTheme(rawValue: UserDefaults.standard.integer(forKey: "theme")) ?? .pochette
+        coverStyle = CoverStyle(rawValue: UserDefaults.standard.integer(forKey: "coverStyle")) ?? .pochette
         monitor.onChange = { [weak self] in
             Task { @MainActor in self?.resync() }
         }
@@ -143,6 +159,7 @@ final class LyricsEngine: ObservableObject {
         lyricsStatus = .synced
         isPlaying = true
         isRunning = true
+        apply(ArtworkService.process(ArtworkService.demoCover()))
         demoStart = Date().addingTimeInterval(-17.0)
         tick()
         try? await live.start(with: makeState())
@@ -189,11 +206,40 @@ final class LyricsEngine: ObservableObject {
         lines = []
         currentIndex = nil
         lyricsTask?.cancel()
+        artworkTask?.cancel()
         guard let track else {
             lyricsStatus = .idle
+            artwork = nil
+            thumbnail = nil
+            palette = .default
             return
         }
         loadLyrics(for: track)
+        loadArtwork(for: track)
+    }
+
+    private func loadArtwork(for track: Track) {
+        let fromAppleMusic = monitor.artwork
+        artworkTask = Task { [weak self] in
+            var image = fromAppleMusic
+            if image == nil { image = await ArtworkService.download(for: track) }
+            guard let self, !Task.isCancelled, self.track?.key == track.key else { return }
+            if let image {
+                self.apply(ArtworkService.process(image))
+            } else {
+                self.artwork = nil
+                self.thumbnail = nil
+                self.palette = .default
+            }
+            self.lastPushKey = ""
+        }
+    }
+
+    private func apply(_ processed: ProcessedArtwork) {
+        artwork = processed.image
+        thumbnail = processed.thumbnail
+        palette = processed.palette
+        lastPushKey = ""
     }
 
     private func loadLyrics(for original: Track) {
@@ -239,7 +285,7 @@ final class LyricsEngine: ObservableObject {
 
     private func pushIfNeeded() {
         guard isRunning else { return }
-        let key = "\(track?.key ?? "-")|\(currentIndex ?? -1)|\(isPlaying)|\(lyricsStatus)|\(track?.title ?? "")"
+        let key = "\(track?.key ?? "-")|\(currentIndex ?? -1)|\(isPlaying)|\(lyricsStatus)|\(track?.title ?? "")|\(thumbnail?.count ?? 0)|\(palette.top)|\(theme)|\(coverStyle)"
         guard key != lastPushKey else { return }
         lastPushKey = key
         live.update(makeState())
@@ -250,8 +296,10 @@ final class LyricsEngine: ObservableObject {
     var nextLineText: String { makeState().nextLine }
 
     private func makeState() -> LyricsActivityAttributes.ContentState {
+        var previous = ""
         let current: String
-        let next: String
+        var next = ""
+        var next2 = ""
         if lines.isEmpty {
             current = track?.title.isEmpty == false ? track!.title : "En attente de musique"
             switch lyricsStatus {
@@ -263,21 +311,35 @@ final class LyricsEngine: ObservableObject {
             case .notFound: next = "Paroles introuvables"
             }
         } else if let i = currentIndex {
+            previous = i > 0 ? lines[i - 1].display : ""
             current = lines[i].display
             next = i + 1 < lines.count ? lines[i + 1].display : ""
+            next2 = i + 2 < lines.count ? lines[i + 2].display : ""
         } else {
             current = "♪"
             next = lines.first?.display ?? ""
+            next2 = lines.count > 1 ? lines[1].display : ""
         }
-        return LyricsActivityAttributes.ContentState(
+        var state = LyricsActivityAttributes.ContentState(
+            previousLine: previous,
             currentLine: current,
             nextLine: next,
+            nextLine2: next2,
             title: track?.title ?? "",
             artist: track?.artist ?? "",
             isPlaying: isPlaying,
             position: position,
             duration: track?.duration ?? 0,
-            updatedAt: Date()
+            updatedAt: Date(),
+            artwork: coverStyle == .aucune ? nil : thumbnail,
+            palette: palette,
+            theme: theme,
+            coverStyle: coverStyle
         )
+        // Sécurité : iOS refuse une mise à jour de plus de 4 Ko.
+        if let size = try? JSONEncoder().encode(state).count, size > 3_800 {
+            state.artwork = nil
+        }
+        return state
     }
 }

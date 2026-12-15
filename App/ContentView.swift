@@ -1,19 +1,45 @@
 import SwiftUI
+import UIKit
+
+// MARK: - Couleurs du lecteur
+
+/// Couleurs de l'interface selon le fond choisi (pochette, noir, blanc).
+private struct PlayerLook {
+    let theme: LyricsTheme
+    let palette: ArtworkPalette
+
+    var isLight: Bool { theme == .blanc }
+    /// Couleur du texte et des pictos.
+    var text: Color { isLight ? Color.black : Color.white }
+    /// Couleur opposée (texte posé sur un bouton plein).
+    var inverse: Color { isLight ? Color.white : Color.black }
+    /// Couleur vive : celle de la pochette, ou le texte sur fond uni.
+    var accent: Color { theme == .pochette ? palette.accentColor : text }
+}
+
+private enum PlayerPanel {
+    case sync
+    case style
+}
 
 // MARK: - Écran principal
 
-/// L'écran karaoké : en-tête du morceau, paroles défilantes, progression et réglages.
+/// Le lecteur de paroles : pochette, paroles défilantes, progression et réglages.
 struct ContentView: View {
     @EnvironmentObject var engine: LyricsEngine
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showCalibration = false
+    @State private var panel: PlayerPanel? = nil
+
+    private var look: PlayerLook {
+        PlayerLook(theme: engine.theme, palette: engine.palette)
+    }
 
     var body: some View {
         ZStack {
-            AuroraBackground(hue: trackHue)
+            PlayerBackground(theme: engine.theme, palette: engine.palette, artwork: engine.artwork)
             mainColumn
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(look.isLight ? .light : .dark)
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 Task { await engine.appBecameActive() }
@@ -28,10 +54,15 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(.easeInOut(duration: 0.35), value: engine.lyricsStatus)
             messageBanner
-            TrackProgressBar(position: engine.position, duration: engine.track?.duration ?? 0)
-                .padding(.horizontal, 24)
-                .padding(.top, 10)
-            calibrationSlot
+            TrackProgressBar(
+                position: engine.position,
+                duration: engine.track?.duration ?? 0,
+                text: look.text,
+                fill: look.accent
+            )
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            panelSlot
             bottomBar
         }
     }
@@ -39,37 +70,50 @@ struct ContentView: View {
     // MARK: En-tête
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            playIndicator
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 14) {
+            headerCover
+            VStack(alignment: .leading, spacing: 3) {
                 Text(headerTitle)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(look.text)
                     .lineLimit(1)
-                Text(headerSubtitle)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.6))
-                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                headerSubtitleRow
             }
             Spacer(minLength: 8)
             routeBadge
         }
         .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: engine.coverStyle)
         .animation(.easeInOut(duration: 0.3), value: engine.track)
     }
 
-    private var playIndicator: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white.opacity(0.12))
-            playIndicatorSymbol
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Color.white)
+    @ViewBuilder
+    private var headerCover: some View {
+        if engine.coverStyle != .aucune {
+            CoverArtView(
+                image: engine.artwork,
+                style: engine.coverStyle,
+                isPlaying: engine.isPlaying,
+                size: 62
+            )
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
-        .frame(width: 44, height: 44)
-        .accessibilityLabel(Text(engine.isPlaying ? "Lecture en cours" : "En pause"))
+    }
+
+    private var headerSubtitleRow: some View {
+        HStack(spacing: 6) {
+            playIndicatorSymbol
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(look.accent)
+                .accessibilityLabel(Text(engine.isPlaying ? "Lecture en cours" : "En pause"))
+            Text(headerSubtitle)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(look.text.opacity(0.62))
+                .lineLimit(1)
+        }
     }
 
     @ViewBuilder
@@ -91,14 +135,14 @@ struct ContentView: View {
             Text(engine.isCarRoute ? "CarPlay" : "iPhone")
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
         }
-        .foregroundStyle(Color.white.opacity(engine.isCarRoute ? 1.0 : 0.75))
+        .foregroundStyle(look.text.opacity(engine.isCarRoute ? 1.0 : 0.75))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            Capsule().fill(Color.white.opacity(engine.isCarRoute ? 0.24 : 0.1))
+            Capsule().fill(look.text.opacity(engine.isCarRoute ? 0.2 : 0.09))
         )
         .overlay(
-            Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.5)
+            Capsule().stroke(look.text.opacity(0.14), lineWidth: 0.5)
         )
         .animation(.easeInOut(duration: 0.3), value: engine.isCarRoute)
         .accessibilityElement(children: .ignore)
@@ -120,16 +164,6 @@ struct ContentView: View {
         return track.artist
     }
 
-    /// Teinte du fond, dérivée du morceau : chaque titre a sa propre ambiance.
-    private var trackHue: Double {
-        guard let key = engine.track?.key, !key.isEmpty else { return 0.72 }
-        var total: UInt32 = 7
-        for scalar in key.unicodeScalars {
-            total = total &* 31 &+ scalar.value
-        }
-        return Double(total % 360) / 360.0
-    }
-
     // MARK: Paroles et états vides
 
     @ViewBuilder
@@ -138,11 +172,13 @@ struct ContentView: View {
             LyricsListView(
                 lines: engine.lines,
                 currentIndex: engine.currentIndex,
-                isPlaying: engine.isPlaying
+                isPlaying: engine.isPlaying,
+                text: look.text,
+                glows: !look.isLight
             )
             .transition(.opacity)
         } else if !engine.isRunning {
-            EmptyStateView(
+            emptyState(
                 symbol: "music.mic",
                 title: "Prêt à chanter ?",
                 subtitle: "Appuie sur Démarrer, puis lance un morceau dans Apple Music."
@@ -157,26 +193,26 @@ struct ContentView: View {
     @ViewBuilder
     private var runningEmptyState: some View {
         if engine.lyricsStatus == .idle {
-            EmptyStateView(
+            emptyState(
                 symbol: "music.note",
                 title: "En attente de musique",
                 subtitle: "Lance un morceau dans Apple Music."
             )
         } else if engine.lyricsStatus == .unsynced {
-            EmptyStateView(
+            emptyState(
                 symbol: "text.alignleft",
                 title: "Paroles non synchronisées",
                 subtitle: "Ce morceau a des paroles, mais sans minutage."
             )
         } else if engine.lyricsStatus == .instrumental {
-            EmptyStateView(
+            emptyState(
                 symbol: "pianokeys",
                 title: "Instrumental",
                 subtitle: "Rien à chanter ici, profite de la musique."
             )
         } else if engine.lyricsStatus == .notFound {
-            VStack(spacing: 18) {
-                EmptyStateView(
+            VStack(spacing: 20) {
+                emptyState(
                     symbol: "magnifyingglass",
                     title: "Paroles introuvables",
                     subtitle: "Aucune parole synchronisée pour ce morceau."
@@ -185,7 +221,49 @@ struct ContentView: View {
                 reloadButton
             }
         } else {
-            SearchingStateView()
+            SearchingStateView(text: look.text)
+        }
+    }
+
+    /// État vide : la pochette en grand quand un morceau joue, sinon un picto.
+    private func emptyState(symbol: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 22) {
+            emptyStateHero(symbol: symbol)
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(look.text)
+                    .multilineTextAlignment(.center)
+                Text(subtitle)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(look.text.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, 36)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func emptyStateHero(symbol: String) -> some View {
+        if engine.track != nil && engine.coverStyle != .aucune {
+            CoverArtView(
+                image: engine.artwork,
+                style: engine.coverStyle,
+                isPlaying: engine.isPlaying,
+                size: 190
+            )
+        } else {
+            ZStack {
+                Circle()
+                    .fill(look.text.opacity(0.09))
+                Circle()
+                    .stroke(look.text.opacity(0.14), lineWidth: 0.5)
+                Image(systemName: symbol)
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(look.text.opacity(0.9))
+            }
+            .frame(width: 92, height: 92)
         }
     }
 
@@ -197,13 +275,13 @@ struct ContentView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 13, weight: .bold))
                 Text("Recharger les paroles")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold))
             }
-            .foregroundStyle(Color.white)
+            .foregroundStyle(look.text)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Capsule().fill(Color.white.opacity(0.14)))
-            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
+            .background(Capsule().fill(look.text.opacity(0.12)))
+            .overlay(Capsule().stroke(look.text.opacity(0.14), lineWidth: 0.5))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(engine.track == nil)
@@ -218,76 +296,87 @@ struct ContentView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.35))
+                    .foregroundStyle(Color(red: 0.95, green: 0.6, blue: 0.1))
                 Text(message)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.9))
+                    .foregroundStyle(look.text.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(red: 1.0, green: 0.6, blue: 0.2).opacity(0.16))
+                    .fill(Color(red: 1.0, green: 0.6, blue: 0.2).opacity(0.18))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color(red: 1.0, green: 0.7, blue: 0.3).opacity(0.3), lineWidth: 0.5)
+                    .stroke(Color(red: 1.0, green: 0.65, blue: 0.25).opacity(0.35), lineWidth: 0.5)
             )
             .padding(.horizontal, 20)
             .padding(.top, 8)
         }
     }
 
-    // MARK: Réglage de la synchronisation
+    // MARK: Panneaux (synchronisation, style)
 
     @ViewBuilder
-    private var calibrationSlot: some View {
-        if showCalibration {
-            calibrationPanel
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
+    private var panelSlot: some View {
+        if panel == .sync {
+            panelCard(calibrationContent)
+                .sensoryFeedback(.selection, trigger: engine.activeOffset)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if panel == .style {
+            panelCard(styleContent)
+                .sensoryFeedback(.selection, trigger: engine.theme)
+                .sensoryFeedback(.selection, trigger: engine.coverStyle)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
-    private var calibrationPanel: some View {
+    private func panelCard<Content: View>(_ content: Content) -> some View {
+        content
+            .padding(18)
+            .background(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(look.text.opacity(0.13), lineWidth: 0.5)
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+    }
+
+    // MARK: Réglage de la synchronisation
+
+    private var calibrationContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             calibrationHeader
             calibrationControls
             calibrationHelp
             calibrationActions
         }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-        )
-        .sensoryFeedback(.selection, trigger: engine.activeOffset)
     }
 
     private var calibrationHeader: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Synchronisation")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(look.text)
                 HStack(spacing: 5) {
                     Image(systemName: engine.isCarRoute ? "car.fill" : "iphone")
                         .font(.system(size: 11, weight: .semibold))
                     Text(engine.isCarRoute ? "Profil voiture" : "Profil téléphone")
                         .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(Color.white.opacity(0.6))
+                .foregroundStyle(look.text.opacity(0.6))
             }
             Spacer(minLength: 8)
             Text(offsetText(engine.activeOffset))
                 .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(Color.white)
+                .foregroundStyle(look.text)
                 .contentTransition(.numericText())
                 .animation(.snappy(duration: 0.2), value: engine.activeOffset)
                 .accessibilityLabel(Text("Décalage \(offsetText(engine.activeOffset))"))
@@ -298,7 +387,7 @@ struct ContentView: View {
         HStack(spacing: 12) {
             stepButton(symbol: "minus", delta: -0.1, label: "Avancer les paroles de 0,1 seconde")
             Slider(value: $engine.activeOffset, in: -3...3, step: 0.05)
-                .tint(Color.white)
+                .tint(look.text)
                 .accessibilityLabel(Text("Décalage des paroles"))
             stepButton(symbol: "plus", delta: 0.1, label: "Retarder les paroles de 0,1 seconde")
         }
@@ -310,9 +399,9 @@ struct ContentView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(look.text)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(Color.white.opacity(0.14)))
+                .background(Circle().fill(look.text.opacity(0.12)))
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(Text(label))
@@ -326,7 +415,7 @@ struct ContentView: View {
                  : "Ce réglage est gardé pour le téléphone.")
         }
         .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(Color.white.opacity(0.55))
+        .foregroundStyle(look.text.opacity(0.55))
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -338,8 +427,8 @@ struct ContentView: View {
                 engine.activeOffset = 0
             } label: {
                 Text("Remettre à zéro")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.8))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(look.text.opacity(0.8))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
             }
@@ -360,12 +449,79 @@ struct ContentView: View {
         return raw.replacingOccurrences(of: ".", with: ",") + " s"
     }
 
+    // MARK: Choix du style
+
+    private var styleContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            styleSectionTitle("Fond")
+            HStack(spacing: 10) {
+                ForEach(LyricsTheme.allCases) { theme in
+                    themeChipButton(theme)
+                }
+            }
+            styleSectionTitle("Pochette")
+                .padding(.top, 4)
+            HStack(spacing: 10) {
+                ForEach(CoverStyle.allCases) { style in
+                    coverChipButton(style)
+                }
+            }
+            Text("Le style choisi s'applique aussi sur CarPlay et l'écran verrouillé.")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(look.text.opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func styleSectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(look.text)
+    }
+
+    private func themeChipButton(_ theme: LyricsTheme) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.45)) {
+                engine.theme = theme
+            }
+        } label: {
+            ThemeChip(
+                theme: theme,
+                palette: engine.palette,
+                isSelected: engine.theme == theme,
+                text: look.text
+            )
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(Text("Fond : \(theme.label)"))
+        .accessibilityAddTraits(engine.theme == theme ? .isSelected : [])
+    }
+
+    private func coverChipButton(_ style: CoverStyle) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+                engine.coverStyle = style
+            }
+        } label: {
+            CoverChip(
+                style: style,
+                image: engine.artwork,
+                isSelected: engine.coverStyle == style,
+                text: look.text
+            )
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(Text("Pochette : \(style.label)"))
+        .accessibilityAddTraits(engine.coverStyle == style ? .isSelected : [])
+    }
+
     // MARK: Barre du bas
 
     private var bottomBar: some View {
         HStack(spacing: 12) {
-            calibrationToggle
+            panelToggle(.style, symbol: "paintpalette.fill", label: "Choisir le style")
             startStopButton
+            panelToggle(.sync, symbol: "slider.horizontal.3", label: "Régler la synchronisation")
         }
         .padding(.horizontal, 20)
         .padding(.top, 14)
@@ -373,21 +529,22 @@ struct ContentView: View {
         .sensoryFeedback(.impact, trigger: engine.isRunning)
     }
 
-    private var calibrationToggle: some View {
-        Button {
+    private func panelToggle(_ kind: PlayerPanel, symbol: String, label: String) -> some View {
+        let isOpen = panel == kind
+        return Button {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
-                showCalibration.toggle()
+                panel = isOpen ? nil : kind
             }
         } label: {
-            Image(systemName: showCalibration ? "chevron.down" : "slider.horizontal.3")
+            Image(systemName: isOpen ? "chevron.down" : symbol)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(look.text)
                 .frame(width: 56, height: 56)
-                .background(Circle().fill(Color.white.opacity(showCalibration ? 0.26 : 0.14)))
-                .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                .background(Circle().fill(look.text.opacity(isOpen ? 0.24 : 0.12)))
+                .overlay(Circle().stroke(look.text.opacity(0.14), lineWidth: 0.5))
         }
         .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel(Text(showCalibration ? "Fermer le réglage de synchronisation" : "Régler la synchronisation"))
+        .accessibilityLabel(Text(isOpen ? "Fermer le panneau" : label))
     }
 
     private var startStopButton: some View {
@@ -398,20 +555,388 @@ struct ContentView: View {
                 Image(systemName: engine.isRunning ? "stop.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                 Text(engine.isRunning ? "Arrêter" : "Démarrer")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.system(size: 18, weight: .bold))
             }
-            .foregroundStyle(engine.isRunning ? Color.white : Color.black)
+            .foregroundStyle(engine.isRunning ? look.text : look.inverse)
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .background(
-                Capsule().fill(engine.isRunning ? Color.white.opacity(0.16) : Color.white)
+                Capsule().fill(engine.isRunning ? look.text.opacity(0.14) : look.text)
             )
             .overlay(
-                Capsule().stroke(Color.white.opacity(engine.isRunning ? 0.16 : 0.0), lineWidth: 0.5)
+                Capsule().stroke(look.text.opacity(engine.isRunning ? 0.14 : 0.0), lineWidth: 0.5)
             )
         }
         .buttonStyle(PressableButtonStyle())
         .animation(.easeInOut(duration: 0.25), value: engine.isRunning)
+    }
+}
+
+// MARK: - Fond
+
+/// Fond du lecteur : dégradé de la pochette avec l'image floutée, noir, ou blanc.
+private struct PlayerBackground: View {
+    let theme: LyricsTheme
+    let palette: ArtworkPalette
+    let artwork: UIImage?
+
+    @State private var breathe = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                baseLayer
+                if theme == .pochette {
+                    artLayer(in: geo.size)
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.12), Color.black.opacity(0.5)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.9), value: palette)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 18).repeatForever(autoreverses: true)) {
+                breathe = true
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var baseLayer: some View {
+        if theme == .pochette {
+            LinearGradient(
+                colors: [palette.topColor, palette.bottomColor],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else if theme == .noir {
+            Color.black
+        } else {
+            Color.white
+        }
+    }
+
+    /// La pochette, floutée en petit puis agrandie : de grandes taches de couleur qui bougent doucement.
+    @ViewBuilder
+    private func artLayer(in size: CGSize) -> some View {
+        if let artwork {
+            let side: CGFloat = 72
+            let fill = max(size.width, size.height) / side * 1.5
+            Image(uiImage: artwork)
+                .resizable()
+                .scaledToFill()
+                .frame(width: side, height: side)
+                .clipped()
+                .blur(radius: 9)
+                .scaleEffect(fill * (breathe ? 1.15 : 1.0))
+                .rotationEffect(.degrees(breathe ? 10 : -10))
+                .opacity(0.6)
+        }
+    }
+}
+
+// MARK: - Pochette
+
+/// La pochette dans le style choisi : image carrée ou disque vinyle qui tourne.
+private struct CoverArtView: View {
+    let image: UIImage?
+    let style: CoverStyle
+    let isPlaying: Bool
+    let size: CGFloat
+
+    var body: some View {
+        if style == .vinyle {
+            SpinningVinyl(image: image, isPlaying: isPlaying, size: size)
+        } else if style == .pochette {
+            SquareCover(image: image, size: size)
+                .scaleEffect(isPlaying ? 1.0 : 0.9)
+                .animation(.spring(response: 0.5, dampingFraction: 0.7), value: isPlaying)
+        }
+    }
+}
+
+private struct SquareCover: View {
+    let image: UIImage?
+    let size: CGFloat
+
+    var body: some View {
+        coverContent
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.3), radius: size * 0.12, x: 0, y: size * 0.06)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var coverContent: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            CoverPlaceholder(size: size)
+        }
+    }
+}
+
+private struct CoverPlaceholder: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.42), Color(white: 0.24)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            Image(systemName: "music.note")
+                .font(.system(size: size * 0.38, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.7))
+        }
+    }
+}
+
+/// Disque vinyle : sillons, reflet, et la pochette en guise d'étiquette.
+private struct VinylDisc: View {
+    let image: UIImage?
+    let size: CGFloat
+    /// Rotation de l'étiquette (le reflet, lui, reste fixe).
+    let angle: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(white: 0.16), Color(white: 0.04)],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: size / 2
+                    )
+                )
+            grooves
+            sheen
+            label
+            Circle()
+                .fill(Color(white: 0.05))
+                .frame(width: size * 0.055, height: size * 0.055)
+            Circle()
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: Color.black.opacity(0.35), radius: size * 0.1, x: 0, y: size * 0.05)
+        .accessibilityHidden(true)
+    }
+
+    private var grooves: some View {
+        ZStack {
+            ForEach(0..<6, id: \.self) { index in
+                Circle()
+                    .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                    .frame(
+                        width: size * (0.5 + 0.08 * CGFloat(index)),
+                        height: size * (0.5 + 0.08 * CGFloat(index))
+                    )
+            }
+        }
+    }
+
+    private var sheen: some View {
+        Circle()
+            .fill(
+                AngularGradient(
+                    gradient: Gradient(colors: [
+                        Color.white.opacity(0.0),
+                        Color.white.opacity(0.16),
+                        Color.white.opacity(0.0),
+                        Color.white.opacity(0.0),
+                        Color.white.opacity(0.12),
+                        Color.white.opacity(0.0),
+                        Color.white.opacity(0.0),
+                    ]),
+                    center: .center
+                )
+            )
+    }
+
+    private var label: some View {
+        labelContent
+            .frame(width: size * 0.42, height: size * 0.42)
+            .clipShape(Circle())
+            .rotationEffect(.degrees(angle))
+    }
+
+    @ViewBuilder
+    private var labelContent: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            CoverPlaceholder(size: size * 0.42)
+        }
+    }
+}
+
+/// Le vinyle tourne doucement pendant la lecture et s'arrête sur place en pause.
+private struct SpinningVinyl: View {
+    let image: UIImage?
+    let isPlaying: Bool
+    let size: CGFloat
+
+    /// Degrés par seconde (un tour en 15 s).
+    private static let speed: Double = 24
+
+    @State private var restAngle: Double = 0
+    @State private var spinStart: Date? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: spinStart == nil)) { context in
+            VinylDisc(image: image, size: size, angle: angle(at: context.date))
+        }
+        .onAppear {
+            updateSpin(isPlaying)
+        }
+        .onChange(of: isPlaying) { _, newValue in
+            updateSpin(newValue)
+        }
+    }
+
+    private func angle(at date: Date) -> Double {
+        guard let start = spinStart else { return restAngle }
+        return restAngle + date.timeIntervalSince(start) * SpinningVinyl.speed
+    }
+
+    private func updateSpin(_ playing: Bool) {
+        let shouldSpin = playing && !reduceMotion
+        if shouldSpin {
+            if spinStart == nil { spinStart = Date() }
+        } else if let start = spinStart {
+            let turned = restAngle + Date().timeIntervalSince(start) * SpinningVinyl.speed
+            restAngle = turned.truncatingRemainder(dividingBy: 360)
+            spinStart = nil
+        }
+    }
+}
+
+// MARK: - Pastilles de style
+
+/// Aperçu miniature d'un fond : trois « lignes de paroles » sur le fond en question.
+private struct ThemeChip: View {
+    let theme: LyricsTheme
+    let palette: ArtworkPalette
+    let isSelected: Bool
+    let text: Color
+
+    private var shortName: String {
+        if theme == .pochette { return "Couleurs" }
+        return theme.label
+    }
+
+    private var lineColor: Color {
+        theme == .blanc ? Color.black : Color.white
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                chipBackground
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(lineColor.opacity(0.35)).frame(width: 30, height: 4)
+                    Capsule().fill(lineColor).frame(width: 46, height: 6)
+                    Capsule().fill(lineColor.opacity(0.35)).frame(width: 24, height: 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(text.opacity(isSelected ? 1.0 : 0.2), lineWidth: isSelected ? 2.5 : 0.5)
+            )
+            ChipCaption(name: shortName, isSelected: isSelected, text: text)
+        }
+    }
+
+    @ViewBuilder
+    private var chipBackground: some View {
+        if theme == .pochette {
+            LinearGradient(
+                colors: [palette.topColor, palette.bottomColor],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else if theme == .noir {
+            Color.black
+        } else {
+            Color.white
+        }
+    }
+}
+
+/// Aperçu miniature d'un style de pochette.
+private struct CoverChip: View {
+    let style: CoverStyle
+    let image: UIImage?
+    let isSelected: Bool
+    let text: Color
+
+    var body: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(text.opacity(0.08))
+                chipPreview
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(text.opacity(isSelected ? 1.0 : 0.2), lineWidth: isSelected ? 2.5 : 0.5)
+            )
+            ChipCaption(name: style.label, isSelected: isSelected, text: text)
+        }
+    }
+
+    @ViewBuilder
+    private var chipPreview: some View {
+        if style == .pochette {
+            SquareCover(image: image, size: 42)
+        } else if style == .vinyle {
+            VinylDisc(image: image, size: 46, angle: 0)
+        } else {
+            Image(systemName: "nosign")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(text.opacity(0.5))
+        }
+    }
+}
+
+private struct ChipCaption: View {
+    let name: String
+    let isSelected: Bool
+    let text: Color
+
+    var body: some View {
+        Text(name)
+            .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+            .foregroundStyle(text.opacity(isSelected ? 1.0 : 0.6))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 }
 
@@ -422,6 +947,8 @@ private struct LyricsListView: View {
     let lines: [LyricLine]
     let currentIndex: Int?
     let isPlaying: Bool
+    let text: Color
+    let glows: Bool
 
     /// Identifiant de la ligne d'introduction (avant la première parole).
     private static let introID: Int = -1
@@ -454,8 +981,13 @@ private struct LyricsListView: View {
             introRow
                 .id(LyricsListView.introID)
             ForEach(lines) { line in
-                LyricRow(text: line.display, distance: distance(of: line.id))
-                    .id(line.id)
+                LyricRow(
+                    line: line.display,
+                    distance: distance(of: line.id),
+                    text: text,
+                    glows: glows
+                )
+                .id(line.id)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -466,7 +998,7 @@ private struct LyricsListView: View {
         Image(systemName: "ellipsis")
             .font(.system(size: 34, weight: .heavy))
             .symbolEffect(.variableColor.iterative, options: .repeating, isActive: currentIndex == nil && isPlaying)
-            .foregroundStyle(Color.white)
+            .foregroundStyle(text)
             .opacity(currentIndex == nil ? 1.0 : 0.18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
@@ -505,8 +1037,10 @@ private struct LyricsListView: View {
 
 /// Une ligne de paroles, plus ou moins mise en avant selon sa distance à la ligne en cours.
 private struct LyricRow: View {
-    let text: String
+    let line: String
     let distance: Int
+    let text: Color
+    let glows: Bool
 
     private var isCurrent: Bool { distance == 0 }
 
@@ -524,64 +1058,33 @@ private struct LyricRow: View {
     }
 
     var body: some View {
-        Text(text)
+        Text(line)
             .font(.system(size: 30, weight: .bold))
-            .foregroundStyle(Color.white)
+            .foregroundStyle(text)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .scaleEffect(isCurrent ? 1.0 : 0.9, anchor: .leading)
             .opacity(rowOpacity)
             .blur(radius: rowBlur)
-            .shadow(color: Color.white.opacity(isCurrent ? 0.3 : 0.0), radius: 14, x: 0, y: 0)
+            .shadow(color: Color.white.opacity(isCurrent && glows ? 0.28 : 0.0), radius: 14, x: 0, y: 0)
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }
 
-// MARK: - États vides
-
-private struct EmptyStateView: View {
-    let symbol: String
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.1))
-                Circle()
-                    .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-                Image(systemName: symbol)
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-            }
-            .frame(width: 92, height: 92)
-            VStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white)
-                    .multilineTextAlignment(.center)
-                Text(subtitle)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.6))
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding(.horizontal, 36)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
+// MARK: - Recherche en cours
 
 private struct SearchingStateView: View {
+    let text: Color
+
     var body: some View {
         VStack(spacing: 18) {
             ProgressView()
                 .controlSize(.large)
-                .tint(Color.white)
+                .tint(text)
             Text("Recherche des paroles…")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.75))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(text.opacity(0.75))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -592,6 +1095,8 @@ private struct SearchingStateView: View {
 private struct TrackProgressBar: View {
     let position: Double
     let duration: Double
+    let text: Color
+    let fill: Color
 
     private var fraction: Double {
         guard duration > 0, position.isFinite else { return 0 }
@@ -603,21 +1108,21 @@ private struct TrackProgressBar: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.white.opacity(0.18))
+                        .fill(text.opacity(0.18))
                     Capsule()
-                        .fill(Color.white.opacity(0.92))
+                        .fill(fill)
                         .frame(width: max(4, geo.size.width * CGFloat(fraction)))
                         .animation(.linear(duration: 0.1), value: fraction)
                 }
             }
             .frame(height: 4)
             HStack {
-                Text(Self.clock(position))
+                Text(TrackProgressBar.clock(position))
                 Spacer()
-                Text(duration > 0 ? "-" + Self.clock(duration - position) : "--:--")
+                Text(duration > 0 ? "-" + TrackProgressBar.clock(duration - position) : "--:--")
             }
             .font(.system(size: 11, weight: .semibold).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.5))
+            .foregroundStyle(text.opacity(0.5))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Progression du morceau"))
@@ -628,56 +1133,6 @@ private struct TrackProgressBar: View {
         guard seconds.isFinite else { return "0:00" }
         let total = max(0, Int(seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-}
-
-// MARK: - Fond animé
-
-/// Fond sombre et vivant : trois halos colorés qui dérivent lentement, teintés selon le morceau.
-private struct AuroraBackground: View {
-    let hue: Double
-    @State private var drift = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                Color(red: 0.03, green: 0.03, blue: 0.06)
-                halo(shift: 0.0, saturation: 0.75, brightness: 0.75, size: w * 1.25)
-                    .offset(x: drift ? -w * 0.32 : w * 0.12, y: drift ? -h * 0.3 : -h * 0.16)
-                halo(shift: 0.1, saturation: 0.7, brightness: 0.6, size: w * 1.1)
-                    .offset(x: drift ? w * 0.36 : -w * 0.1, y: drift ? h * 0.08 : h * 0.26)
-                halo(shift: 0.86, saturation: 0.8, brightness: 0.5, size: w * 1.0)
-                    .offset(x: drift ? -w * 0.18 : w * 0.3, y: drift ? h * 0.4 : h * 0.34)
-                LinearGradient(
-                    colors: [Color.black.opacity(0.2), Color.black.opacity(0.62)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .frame(width: w, height: h)
-            .clipped()
-            .animation(.easeInOut(duration: 1.6), value: hue)
-        }
-        .ignoresSafeArea()
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) {
-                drift = true
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func halo(shift: Double, saturation: Double, brightness: Double, size: CGFloat) -> some View {
-        let shifted = (hue + shift).truncatingRemainder(dividingBy: 1.0)
-        return Circle()
-            .fill(Color(hue: shifted, saturation: saturation, brightness: brightness))
-            .frame(width: size, height: size)
-            .blur(radius: 90)
-            .opacity(0.6)
     }
 }
 

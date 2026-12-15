@@ -39,6 +39,15 @@ L'app expire au bout de **7 jours** avec un compte gratuit : refais l'étape 3 (
 
 Si CarPlay n'affiche rien : sur l'iPhone, **Réglages > Général > CarPlay > ta voiture**, vérifie que les Activités en direct sont activées.
 
+## Style
+
+Dans l'app, le bouton de style permet de choisir :
+
+- **le fond** : couleurs de la pochette (dégradé), noir ou blanc ;
+- **la pochette** : image, vinyle ou aucune.
+
+Le choix s'applique aussi à CarPlay, à l'écran verrouillé et à la Dynamic Island.
+
 ## 4. Régler la synchro au poil
 
 Le son arrive avec un léger retard selon la sortie (surtout en CarPlay sans fil). L'app garde **deux réglages séparés** : téléphone et voiture, choisis automatiquement.
