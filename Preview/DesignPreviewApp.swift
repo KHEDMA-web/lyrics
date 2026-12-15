@@ -22,17 +22,11 @@ struct PreviewBoard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                caption("CarPlay · couleurs de la pochette")
-                carTile(theme: .pochette, coverStyle: .pochette)
+                caption("CarPlay · pochette floutée")
+                carTile(theme: .pochette)
 
                 caption("CarPlay · noir")
-                carTile(theme: .noir, coverStyle: .pochette)
-
-                caption("CarPlay · blanc")
-                carTile(theme: .blanc, coverStyle: .pochette)
-
-                caption("CarPlay · vinyle")
-                carTile(theme: .pochette, coverStyle: .vinyle)
+                carTile(theme: .noir)
 
                 caption("Écran verrouillé")
                 lockScreen
@@ -49,7 +43,7 @@ struct PreviewBoard: View {
 
     // MARK: Données d'exemple
 
-    private func makeState(theme: LyricsTheme, coverStyle: CoverStyle) -> LyricsActivityAttributes.ContentState {
+    private func makeState(theme: LyricsTheme) -> LyricsActivityAttributes.ContentState {
         LyricsActivityAttributes.ContentState(
             previousLine: "Le vent de la mer entre par la vitre",
             currentLine: "Et la radio chante plus fort que nous",
@@ -64,7 +58,7 @@ struct PreviewBoard: View {
             artwork: cover,
             palette: palette,
             theme: theme,
-            coverStyle: coverStyle
+            coverStyle: .pochette
         )
     }
 
@@ -109,20 +103,20 @@ struct PreviewBoard: View {
             .padding(.top, 6)
     }
 
-    private func carTile(theme: LyricsTheme, coverStyle: CoverStyle) -> some View {
-        SmallLyricsView(state: makeState(theme: theme, coverStyle: coverStyle))
-            .frame(width: 330, height: 140)
+    private func carTile(theme: LyricsTheme) -> some View {
+        SmallLyricsView(state: makeState(theme: theme))
+            .frame(width: 360, height: 170)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private var lockScreen: some View {
-        LockScreenLyricsView(state: makeState(theme: .pochette, coverStyle: .pochette))
-            .frame(width: 360)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        LockScreenLyricsView(state: makeState(theme: .pochette))
+            .frame(width: 366)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     private var island: some View {
-        let state = makeState(theme: .pochette, coverStyle: .vinyle)
+        let state = makeState(theme: .pochette)
         return VStack(spacing: 10) {
             HStack(alignment: .center) {
                 IslandLeadingView(state: state)
@@ -134,7 +128,7 @@ struct PreviewBoard: View {
             IslandBottomView(state: state)
         }
         .padding(18)
-        .frame(width: 360)
+        .frame(width: 366)
         .background(Color.black)
         .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
         .environment(\.colorScheme, .dark)

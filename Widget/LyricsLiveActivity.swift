@@ -3,6 +3,9 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
+// Design « Plein cadre » : la pochette floutée en fond, la ligne en cours en très grand et
+// très gras, calée à gauche. Tout est fixe (un widget ne peut pas s'animer en continu).
+
 #if !DESIGN_PREVIEW
 @main
 struct ParolesWidgetBundle: WidgetBundle {
@@ -20,7 +23,7 @@ struct LyricsLiveActivity: Widget {
         ActivityConfiguration(for: LyricsActivityAttributes.self) { context in
             LyricsActivityView(state: context.state)
                 .activityBackgroundTint(LyricsLook(state: context.state).backgroundTint)
-                .activitySystemActionForegroundColor(LyricsLook(state: context.state).text)
+                .activitySystemActionForegroundColor(Color.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -39,7 +42,7 @@ struct LyricsLiveActivity: Widget {
                 IslandGlyphView(state: context.state, size: 22)
             } compactTrailing: {
                 Text(context.state.currentLine)
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 12, weight: .heavy))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -48,38 +51,28 @@ struct LyricsLiveActivity: Widget {
             } minimal: {
                 IslandGlyphView(state: context.state, size: 20)
             }
-            .keylineTint(LyricsLook(state: context.state).islandAccent)
+            .keylineTint(context.state.palette.accentColor)
         }
         .supplementalActivityFamilies([.small, .medium])
     }
 }
 
-// MARK: - Couleurs selon le thème
+// MARK: - Fond selon le réglage
 
-/// Couleurs d'une Live Activity selon le fond choisi (pochette, noir, blanc).
+/// Fond de la Live Activity : noir si l'utilisateur l'a choisi, sinon la pochette floutée
+/// (l'ancien réglage « blanc » est traité comme « pochette »).
 struct LyricsLook {
-    let theme: LyricsTheme
+    let isBlack: Bool
     let palette: ArtworkPalette
 
     init(state: LyricsActivityAttributes.ContentState) {
-        theme = state.theme
+        isBlack = state.theme == .noir
         palette = state.palette
     }
 
-    var isLight: Bool { theme == .blanc }
-    /// Couleur du texte.
-    var text: Color { isLight ? Color.black : Color.white }
-    /// Couleur vive : celle de la pochette, ou le texte sur fond uni.
-    var accent: Color { theme == .pochette ? palette.accentColor : text }
-    /// La Dynamic Island est toujours noire : jamais d'accent sombre.
-    var islandAccent: Color { theme == .pochette ? palette.accentColor : Color.white }
-    /// Teinte de fond donnée au système (le dégradé est dessiné par-dessus).
+    /// Teinte de fond donnée au système (le fond est dessiné par-dessus).
     var backgroundTint: Color {
-        switch theme {
-        case .pochette: return palette.bottomColor
-        case .noir: return Color.black
-        case .blanc: return Color.white
-        }
+        isBlack ? Color.black : palette.bottomColor
     }
 }
 
@@ -114,30 +107,28 @@ struct LyricsActivityView: View {
 
 // MARK: - Fond
 
-/// Fond de la tuile : dégradé de la pochette (avec l'image floutée), noir, ou blanc.
+/// Fond plein cadre : dégradé des couleurs de la pochette, pochette floutée, voile sombre.
 struct ActivityBackgroundView: View {
     let look: LyricsLook
     let image: UIImage?
 
     var body: some View {
-        if look.theme == .pochette {
+        if look.isBlack {
+            Color.black
+        } else {
             ZStack {
                 LinearGradient(
                     colors: [look.palette.topColor, look.palette.bottomColor],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
                 blurredCover
                 LinearGradient(
-                    colors: [Color.black.opacity(0.1), Color.black.opacity(0.38)],
+                    colors: [Color.black.opacity(0.18), Color.black.opacity(0.5)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             }
-        } else if look.theme == .noir {
-            Color.black
-        } else {
-            Color.white
         }
     }
 
@@ -149,35 +140,27 @@ struct ActivityBackgroundView: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .scaleEffect(1.4)
-                    .blur(radius: 28)
-                    .opacity(0.5)
+                    .scaleEffect(1.5)
+                    .saturation(1.25)
+                    .blur(radius: 30)
+                    .opacity(0.9)
                     .clipped()
             }
         }
     }
 }
 
-// MARK: - Pochette
+// MARK: - Petite pochette
 
-/// La pochette dans le style choisi. Ne dessine rien pour le style « aucune ».
+/// Petite pochette aux coins arrondis (ligne de titre, Dynamic Island).
 struct ActivityCoverView: View {
     let image: UIImage?
-    let style: CoverStyle
     let size: CGFloat
 
     var body: some View {
-        if style == .vinyle {
-            VinylRecordView(image: image, size: size)
-        } else if style == .pochette {
-            coverContent
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
-                )
-        }
+        coverContent
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
     }
 
     @ViewBuilder
@@ -187,97 +170,12 @@ struct ActivityCoverView: View {
                 .resizable()
                 .scaledToFill()
         } else {
-            CoverPlaceholderView(size: size)
-        }
-    }
-}
-
-struct CoverPlaceholderView: View {
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(white: 0.42), Color(white: 0.24)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            Image(systemName: "music.note")
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.75))
-        }
-    }
-}
-
-/// Disque vinyle fixe (un widget ne peut pas tourner) : sillons concentriques, pochette en étiquette.
-struct VinylRecordView: View {
-    let image: UIImage?
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color(white: 0.17), Color(white: 0.04)],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: size / 2
-                    )
-                )
-            grooves
-            sheen
-            labelContent
-                .frame(width: size * 0.44, height: size * 0.44)
-                .clipShape(Circle())
-            Circle()
-                .fill(Color(white: 0.05))
-                .frame(width: size * 0.06, height: size * 0.06)
-            Circle()
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
-        }
-        .frame(width: size, height: size)
-    }
-
-    private var grooves: some View {
-        ZStack {
-            ForEach(0..<5, id: \.self) { index in
-                Circle()
-                    .stroke(Color.white.opacity(0.1), lineWidth: 0.5)
-                    .frame(
-                        width: size * (0.54 + 0.09 * CGFloat(index)),
-                        height: size * (0.54 + 0.09 * CGFloat(index))
-                    )
+            ZStack {
+                Color.white.opacity(0.18)
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.8))
             }
-        }
-    }
-
-    private var sheen: some View {
-        Circle()
-            .fill(
-                AngularGradient(
-                    gradient: Gradient(colors: [
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.18),
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.13),
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.0),
-                    ]),
-                    center: .center
-                )
-            )
-    }
-
-    @ViewBuilder
-    private var labelContent: some View {
-        if let image {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-        } else {
-            CoverPlaceholderView(size: size * 0.44)
         }
     }
 }
@@ -297,99 +195,27 @@ struct SongProgressView: View {
                 currentValueLabel: { EmptyView() }
             )
             .progressViewStyle(.linear)
+            .tint(Color.white)
         } else {
             ProgressView(value: state.progress)
                 .progressViewStyle(.linear)
+                .tint(Color.white)
         }
     }
 }
 
-// MARK: - Lignes de paroles partagées
+// MARK: - Textes partagés
 
-/// Une ligne voisine (précédente ou suivante), estompée.
-struct DimLyricLine: View {
+/// La ligne chantée : très grasse, serrée, sur deux lignes au plus.
+struct CurrentLyricLine: View {
     let line: String
-    let color: Color
-    let opacity: Double
+    let size: CGFloat
 
     var body: some View {
         Text(line)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(color.opacity(opacity))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentTransition(.opacity)
-    }
-}
-
-/// Titre et artiste en petit, avec le picto lecture / pause.
-struct TrackCaptionView: View {
-    let state: LyricsActivityAttributes.ContentState
-    let color: Color
-    let accent: Color
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: state.isPlaying ? "waveform" : "pause.fill")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(accent)
-            Text(trackSummary(state))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(color.opacity(0.68))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-    }
-}
-
-// MARK: - CarPlay (famille .small)
-
-/// La tuile CarPlay : pochette à gauche, puis ligne précédente, ligne en cours en grand, ligne suivante.
-/// Si la tuile est trop basse, les lignes voisines disparaissent d'abord (la ligne en cours reste).
-struct SmallLyricsView: View {
-    let state: LyricsActivityAttributes.ContentState
-
-    private var look: LyricsLook { LyricsLook(state: state) }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if state.coverStyle != .aucune {
-                ActivityCoverView(image: decodeCover(state), style: state.coverStyle, size: 54)
-            }
-            ViewThatFits(in: .vertical) {
-                textColumn(showPrevious: true, showNext: true)
-                textColumn(showPrevious: false, showNext: true)
-                textColumn(showPrevious: false, showNext: false)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(ActivityBackgroundView(look: look, image: decodeCover(state)))
-    }
-
-    private func textColumn(showPrevious: Bool, showNext: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            TrackCaptionView(state: state, color: look.text, accent: look.accent)
-            if showPrevious && !state.previousLine.isEmpty {
-                DimLyricLine(line: state.previousLine, color: look.text, opacity: 0.4)
-            }
-            currentLine
-            if showNext && !state.nextLine.isEmpty {
-                DimLyricLine(line: state.nextLine, color: look.text, opacity: 0.55)
-            }
-            SongProgressView(state: state)
-                .tint(look.accent)
-                .padding(.top, 3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var currentLine: some View {
-        Text(state.currentLine)
-            .font(.title2.weight(.bold))
-            .foregroundStyle(look.text)
+            .font(.system(size: size, weight: .heavy))
+            .tracking(-size * 0.025)
+            .foregroundStyle(Color.white)
             .lineLimit(2)
             .minimumScaleFactor(0.5)
             .multilineTextAlignment(.leading)
@@ -398,66 +224,122 @@ struct SmallLyricsView: View {
     }
 }
 
+/// La ligne suivante, estompée.
+struct NextLyricLine: View {
+    let line: String
+    let size: CGFloat
+
+    var body: some View {
+        Text(line)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.55))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.opacity)
+    }
+}
+
+/// « Titre · Artiste » en petit.
+struct TrackCaptionText: View {
+    let state: LyricsActivityAttributes.ContentState
+    let size: CGFloat
+
+    var body: some View {
+        Text(trackSummary(state))
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.74))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+}
+
+// MARK: - CarPlay (famille .small)
+
+/// La tuile CarPlay : pas de pochette, toute la place va à la ligne en cours.
+/// Si la tuile est trop basse, la ligne suivante disparaît d'abord, puis le titre.
+struct SmallLyricsView: View {
+    let state: LyricsActivityAttributes.ContentState
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            column(showCaption: true, showNext: true)
+            column(showCaption: true, showNext: false)
+            column(showCaption: false, showNext: false)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(ActivityBackgroundView(look: LyricsLook(state: state), image: decodeCover(state)))
+    }
+
+    private func column(showCaption: Bool, showNext: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showCaption {
+                TrackCaptionText(state: state, size: 11.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Spacer(minLength: 6)
+            CurrentLyricLine(line: state.currentLine, size: 28)
+            if showNext && !state.nextLine.isEmpty {
+                NextLyricLine(line: state.nextLine, size: 15)
+                    .padding(.top, 5)
+            }
+            Spacer(minLength: 8)
+            SongProgressView(state: state)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: - Écran verrouillé (famille .medium)
 
 struct LockScreenLyricsView: View {
     let state: LyricsActivityAttributes.ContentState
 
-    private var look: LyricsLook { LyricsLook(state: state) }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 14) {
-                if state.coverStyle != .aucune {
-                    ActivityCoverView(image: decodeCover(state), style: state.coverStyle, size: 64)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ActivityCoverView(image: decodeCover(state), size: 26)
+                TrackCaptionText(state: state, size: 12)
+                Spacer(minLength: 0)
+                if !state.isPlaying {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.7))
                 }
-                lyricsColumn
+            }
+            CurrentLyricLine(line: state.currentLine, size: 25)
+                .padding(.top, 12)
+            if !state.nextLine.isEmpty {
+                NextLyricLine(line: state.nextLine, size: 15)
+                    .padding(.top, 6)
             }
             SongProgressView(state: state)
-                .tint(look.accent)
+                .padding(.top, 14)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ActivityBackgroundView(look: look, image: decodeCover(state)))
-    }
-
-    private var lyricsColumn: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            TrackCaptionView(state: state, color: look.text, accent: look.accent)
-            if !state.previousLine.isEmpty {
-                DimLyricLine(line: state.previousLine, color: look.text, opacity: 0.4)
-            }
-            Text(state.currentLine)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(look.text)
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentTransition(.opacity)
-            if !state.nextLine.isEmpty {
-                DimLyricLine(line: state.nextLine, color: look.text, opacity: 0.55)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ActivityBackgroundView(look: LyricsLook(state: state), image: decodeCover(state)))
     }
 }
 
 // MARK: - Dynamic Island
 
-/// Pochette miniature (ou vinyle) pour l'île ; un micro si la pochette est masquée ou absente.
+/// Petite pochette pour l'île ; un micro si la pochette n'est pas disponible.
 struct IslandGlyphView: View {
     let state: LyricsActivityAttributes.ContentState
     let size: CGFloat
 
     var body: some View {
-        if state.coverStyle != .aucune && state.artwork != nil {
-            ActivityCoverView(image: decodeCover(state), style: state.coverStyle, size: size)
+        if state.artwork != nil {
+            ActivityCoverView(image: decodeCover(state), size: size)
         } else {
             Image(systemName: "music.mic")
                 .font(.system(size: size * 0.6, weight: .semibold))
-                .foregroundStyle(LyricsLook(state: state).islandAccent)
+                .foregroundStyle(Color.white)
         }
     }
 }
@@ -466,7 +348,7 @@ struct IslandLeadingView: View {
     let state: LyricsActivityAttributes.ContentState
 
     var body: some View {
-        IslandGlyphView(state: state, size: 40)
+        IslandGlyphView(state: state, size: 36)
             .padding(.leading, 4)
     }
 }
@@ -476,8 +358,8 @@ struct IslandTrailingView: View {
 
     var body: some View {
         Image(systemName: state.isPlaying ? "waveform" : "pause.fill")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(LyricsLook(state: state).islandAccent)
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(Color.white.opacity(0.85))
             .padding(.trailing, 4)
     }
 }
@@ -486,11 +368,7 @@ struct IslandCenterView: View {
     let state: LyricsActivityAttributes.ContentState
 
     var body: some View {
-        Text(trackSummary(state))
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.white.opacity(0.68))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+        TrackCaptionText(state: state, size: 12)
     }
 }
 
@@ -498,24 +376,14 @@ struct IslandBottomView: View {
     let state: LyricsActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if !state.previousLine.isEmpty {
-                DimLyricLine(line: state.previousLine, color: Color.white, opacity: 0.4)
-            }
-            Text(state.currentLine)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(Color.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentTransition(.opacity)
+        VStack(alignment: .leading, spacing: 0) {
+            CurrentLyricLine(line: state.currentLine, size: 23)
             if !state.nextLine.isEmpty {
-                DimLyricLine(line: state.nextLine, color: Color.white, opacity: 0.55)
+                NextLyricLine(line: state.nextLine, size: 14)
+                    .padding(.top, 5)
             }
             SongProgressView(state: state)
-                .tint(LyricsLook(state: state).islandAccent)
-                .padding(.top, 3)
+                .padding(.top, 10)
         }
         .padding(.horizontal, 4)
     }
